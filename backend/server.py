@@ -111,6 +111,7 @@ class HouseSettings(BaseModel):
     min_deal_score: int = 65
     max_price: int = 2500
     districts: List[str] = []
+    sources: List[str] = []
     auto_digest_enabled: bool = False
     digest_hour: int = 8
 
@@ -495,17 +496,74 @@ async def reviews_list(user: dict = Depends(require_user)):
 
 
 # ---------- house finder ----------
-async def _scan_house(n=14):
-    listings, source = await hs.get_listings(n)
-    for l in listings:
+async def _sample_pool_scan(n=16):
+    base = await db.house_base.find({}, {"_id": 0}).to_list(100)
+    if not base:
+        base = sd.generate_stable_pool(16)
+        await db.house_base.insert_many([{**b} for b in base])
+    import random as _r
+    listings = []
+    for b in base:
+        factor = _r.uniform(-0.12, 0.07)
+        new_price = max(350, round(b["price"] * (1 + factor)))
+        await db.house_base.update_one({"listing_key": b["listing_key"]}, {"$set": {"price": new_price}})
+        listings.append(sd.build_listing({**b, "price": new_price}))
+    listings.sort(key=lambda x: x["deal_score"], reverse=True)
+    return listings
+
+
+async def _apply_price_history(items, source):
+    """Detect price drops vs the last seen price per listing_key and persist history."""
+    for l in items:
+        key = l.get("url") or f"{l['title']}|{l['district']}"
+        l["listing_key"] = key
+        hist = await db.house_price_history.find_one({"listing_key": key}, {"_id": 0})
+        prev = hist.get("last_price") if hist else None
+        if prev is not None and l["price"] < prev:
+            l["price_drop"] = True
+            l["prev_price"] = prev
+            l["drop_amount"] = prev - l["price"]
+            l["drop_pct"] = round((prev - l["price"]) / prev * 100, 1)
+        else:
+            l["price_drop"] = False
+            l["prev_price"] = prev
+            l["drop_amount"] = 0
+            l["drop_pct"] = 0
+        await db.house_price_history.update_one(
+            {"listing_key": key},
+            {
+                "$set": {"listing_key": key, "last_price": l["price"], "last_seen": now_iso(), "source": l["source"]},
+                "$min": {"lowest_price": l["price"]},
+                "$setOnInsert": {"first_seen": now_iso()},
+                "$push": {"history": {"$each": [{"price": l["price"], "at": now_iso()}], "$slice": -20}},
+            },
+            upsert=True,
+        )
         l["id"] = nid()
         l["scanned_at"] = now_iso()
         l["data_source"] = source
+    return items
+
+
+async def _scan_house(n=16):
+    source = "sample"
+    items = None
+    if hs.live_source_enabled():
+        try:
+            live = await hs.fetch_live(max(n, 30))
+            if live:
+                items, source = live, "apify"
+        except Exception as e:
+            logger.error("Apify fetch failed, using sample pool: %s", e)
+    if items is None:
+        items = await _sample_pool_scan(16)
+        source = "sample"
+    items = await _apply_price_history(items, source)
     await db.house_listings.delete_many({})
-    if listings:
-        await db.house_listings.insert_many([{**l} for l in listings])
+    if items:
+        await db.house_listings.insert_many([{**l} for l in items])
     await db.app_meta.update_one({"k": "house"}, {"$set": {"k": "house", "last_source": source, "last_scan": now_iso()}}, upsert=True)
-    clean = [{k: v for k, v in l.items() if k != "_id"} for l in listings]
+    clean = [{k: v for k, v in l.items() if k != "_id"} for l in items]
     return clean, source
 
 
@@ -535,12 +593,19 @@ async def house_scan(user: dict = Depends(require_user)):
 async def house_get_settings(user: dict = Depends(require_user)):
     s = await db.house_settings.find_one({}, {"_id": 0})
     if not s:
-        s = {"email": os.environ.get("DIGEST_EMAIL", user["email"]), "min_deal_score": 65, "max_price": 2500, "districts": [], "auto_digest_enabled": False, "digest_hour": 8}
+        s = {"email": os.environ.get("DIGEST_EMAIL", user["email"]), "min_deal_score": 65, "max_price": 2500, "districts": [], "sources": [], "auto_digest_enabled": False, "digest_hour": 8}
         await db.house_settings.insert_one({**s, "id": nid()})
         s.pop("_id", None)
     s.setdefault("auto_digest_enabled", False)
     s.setdefault("digest_hour", 8)
+    s.setdefault("sources", [])
     return s
+
+
+@api.get("/house/price-drops")
+async def house_price_drops(user: dict = Depends(require_user)):
+    items = await db.house_listings.find({"price_drop": True}, {"_id": 0}).sort("drop_pct", -1).to_list(200)
+    return {"items": items, "count": len(items)}
 
 
 @api.put("/house/settings")
@@ -558,21 +623,49 @@ async def _build_and_send_digest():
     settings = await db.house_settings.find_one({}, {"_id": 0}) or {"email": os.environ.get("DIGEST_EMAIL"), "min_deal_score": 65, "max_price": 2500}
     items = await db.house_listings.find({}, {"_id": 0}).sort("deal_score", -1).to_list(200)
     if not items:
-        items, _ = await _scan_house(14)
-    deals = [i for i in items if i["deal_score"] >= settings.get("min_deal_score", 65) and i["price"] <= settings.get("max_price", 999999)]
+        items, _ = await _scan_house(16)
+
+    src = settings.get("sources") or []
+    max_price = settings.get("max_price", 999999)
+
+    def in_scope(i):
+        return i["price"] <= max_price and (not src or i["source"] in src)
+
+    deals = [i for i in items if i["deal_score"] >= settings.get("min_deal_score", 65) and in_scope(i)]
     if settings.get("districts"):
         deals = [i for i in deals if i["district"] in settings["districts"]]
-    rows = ""
-    for d in deals[:12]:
-        rows += f"""<tr><td style="padding:12px 0;border-bottom:1px solid rgba(15,15,15,0.08);">
+
+    drops = sorted([i for i in items if i.get("price_drop") and in_scope(i)], key=lambda x: x["drop_pct"], reverse=True)[:8]
+
+    def deal_row(d):
+        return f"""<tr><td style="padding:12px 0;border-bottom:1px solid rgba(15,15,15,0.08);">
         <strong style="font-family:Georgia,serif;font-size:16px;color:#0F0F0F;">{d['title']}</strong><br/>
         <span style="font-family:Arial,sans-serif;color:#4A4D49;font-size:13px;">{d['district']} · {d['rooms']} rooms · {int(d['size_sqm'])}m² · €{d['price']} (€{d['price_per_sqm']}/m²) · {d['source']}</span><br/>
         <span style="font-family:Arial,sans-serif;color:#0F3823;font-size:12px;font-weight:bold;">Deal score {d['deal_score']}/100</span> · <a href="{d['url']}" style="color:#0F3823;font-size:12px;">View listing</a></td></tr>"""
-    body_html = f"We found <strong>{len(deals)}</strong> good deals in Berlin matching your filters.<table width='100%' style='margin-top:16px'>{rows}</table>"
-    html = sd.brand_email_wrapper("Your Berlin housing digest", body_html)
-    result = await emailer.send_email(settings["email"], f"{len(deals)} good Berlin housing deals", html)
+
+    def drop_row(d):
+        return f"""<tr><td style="padding:12px 0;border-bottom:1px solid rgba(184,134,11,0.25);">
+        <strong style="font-family:Georgia,serif;font-size:16px;color:#0F0F0F;">{d['title']}</strong><br/>
+        <span style="font-family:Arial,sans-serif;color:#8B2E2E;font-size:13px;font-weight:bold;">↓ €{d['drop_amount']} (-{d['drop_pct']}%)</span>
+        <span style="font-family:Arial,sans-serif;color:#4A4D49;font-size:13px;"> · was €{d['prev_price']} → now €{d['price']} · {d['district']} · {d['source']}</span><br/>
+        <a href="{d['url']}" style="color:#0F3823;font-size:12px;">View listing</a></td></tr>"""
+
+    drop_section = ""
+    if drops:
+        drop_section = (
+            f"<div style='font-family:Arial,sans-serif;font-size:11px;letter-spacing:2px;text-transform:uppercase;color:#B8860B;margin:4px 0 8px;'>Price drops</div>"
+            f"<table width='100%'>{''.join(drop_row(d) for d in drops)}</table><br/>"
+        )
+    deals_section = (
+        f"<div style='font-family:Arial,sans-serif;font-size:11px;letter-spacing:2px;text-transform:uppercase;color:#0F3823;margin:4px 0 8px;'>Good deals</div>"
+        f"<table width='100%'>{''.join(deal_row(d) for d in deals[:12])}</table>"
+    )
+    intro = f"We found <strong>{len(deals)}</strong> good deals" + (f" and <strong>{len(drops)}</strong> price drops" if drops else "") + " in Berlin matching your filters.<br/><br/>"
+    html = sd.brand_email_wrapper("Your Berlin housing digest", intro + drop_section + deals_section)
+    subject = f"{len(deals)} good deals" + (f" · {len(drops)} price drops" if drops else "") + " — Berlin housing"
+    result = await emailer.send_email(settings["email"], subject, html)
     rec = {
-        "id": nid(), "email": settings["email"], "deals_count": len(deals),
+        "id": nid(), "email": settings["email"], "deals_count": len(deals), "drops_count": len(drops),
         "status": "sent" if result["status"] in ("sent", "simulated") else "failed",
         "simulated": result.get("simulated", True), "created_at": now_iso(),
     }

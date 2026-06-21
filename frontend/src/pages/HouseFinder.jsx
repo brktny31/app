@@ -6,9 +6,11 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
-import { RefreshCw, Mail, MapPin, Maximize, Euro, ExternalLink, Zap } from "lucide-react";
+import { RefreshCw, Mail, MapPin, Maximize, Euro, ExternalLink, Zap, TrendingDown } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
+import { Checkbox } from "@/components/ui/checkbox";
 
+const SOURCES = ["ImmoScout24", "WG-Gesucht", "Kleinanzeigen", "Howoge", "Facebook Marketplace"];
 const scoreColor = (s) => s >= 80 ? "bg-green-deep text-cream" : s >= 65 ? "bg-green-accent text-cream" : s >= 45 ? "bg-amber-600/90 text-white" : "bg-ink/70 text-cream";
 
 export default function HouseFinderPage() {
@@ -20,6 +22,8 @@ export default function HouseFinderPage() {
   const [settings, setSettings] = useState(null);
   const [autoStatus, setAutoStatus] = useState(null);
   const [savingSettings, setSavingSettings] = useState(false);
+  const [sourceFilter, setSourceFilter] = useState("all");
+  const [dropsOnly, setDropsOnly] = useState(false);
 
   const load = async () => {
     const [l, s, a] = await Promise.all([api.get("/house/listings"), api.get("/house/settings"), api.get("/house/auto-status")]);
@@ -42,7 +46,8 @@ export default function HouseFinderPage() {
     try {
       await api.put("/house/settings", {
         email: settings.email, min_deal_score: Number(settings.min_deal_score), max_price: Number(settings.max_price),
-        districts: settings.districts || [], auto_digest_enabled: !!settings.auto_digest_enabled, digest_hour: Number(settings.digest_hour),
+        districts: settings.districts || [], sources: settings.sources || [],
+        auto_digest_enabled: !!settings.auto_digest_enabled, digest_hour: Number(settings.digest_hour),
       });
       toast.success("Digest settings saved"); refreshAuto();
     }
@@ -60,6 +65,14 @@ export default function HouseFinderPage() {
     catch { toast.error("Run failed"); }
   };
 
+  const toggleDigestSource = (s) => {
+    const cur = settings.sources || [];
+    setSettings({ ...settings, sources: cur.includes(s) ? cur.filter((x) => x !== s) : [...cur, s] });
+  };
+
+  const dropCount = items.filter((l) => l.price_drop).length;
+  const visible = items.filter((l) => (sourceFilter === "all" || l.source === sourceFilter) && (!dropsOnly || l.price_drop));
+
   return (
     <div className="px-8 lg:px-12 py-10" data-testid="house-page">
       <PageHeader
@@ -76,21 +89,38 @@ export default function HouseFinderPage() {
       <div className="grid lg:grid-cols-[1fr_320px] gap-8">
         {/* listings */}
         <div>
-          <div className="flex items-center gap-3 mb-5">
-            <span className="text-sm text-muted-foreground">{items.length} listings</span>
+          <div className="flex items-center gap-3 mb-4 flex-wrap">
+            <span className="text-sm text-muted-foreground">{visible.length}/{items.length} listings</span>
             <Badge className="rounded-sm bg-green-deep text-cream">{goodDeals} good deals</Badge>
+            {dropCount > 0 && <Badge data-testid="drops-badge" className="rounded-sm bg-amber-700 text-white"><TrendingDown className="h-3 w-3 mr-1" />{dropCount} price drops</Badge>}
             <Badge data-testid="source-badge" variant="outline" className={`rounded-sm font-normal ${source === "apify" ? "border-green-accent text-green-deep" : "border-ink/20 text-muted-foreground"}`}>
               {source === "apify" ? "Live · Apify" : "Sample feed"}
             </Badge>
             <span className="text-xs text-muted-foreground italic ml-auto">{liveAvailable ? "Live ImmoScout/WG-Gesucht via Apify" : "Add APIFY_TOKEN to go live"}</span>
           </div>
+
+          {/* source filter chips */}
+          <div className="flex items-center gap-2 mb-5 flex-wrap" data-testid="source-filter">
+            {["all", ...SOURCES].map((s) => (
+              <button key={s} data-testid={`filter-${s}`} onClick={() => setSourceFilter(s)}
+                className={`text-xs px-3 py-1.5 rounded-full border transition-colors ${sourceFilter === s ? "bg-ink text-cream border-ink" : "bg-white border-ink/15 text-ink/70 hover:border-ink/40"}`}>
+                {s === "all" ? "All sources" : s}
+              </button>
+            ))}
+            <button data-testid="drops-only-toggle" onClick={() => setDropsOnly((v) => !v)}
+              className={`text-xs px-3 py-1.5 rounded-full border transition-colors flex items-center gap-1 ${dropsOnly ? "bg-amber-700 text-white border-amber-700" : "bg-white border-ink/15 text-ink/70 hover:border-ink/40"}`}>
+              <TrendingDown className="h-3 w-3" />Price drops only
+            </button>
+          </div>
+
           <div className="grid sm:grid-cols-2 gap-4" data-testid="listings-grid">
-            {items.map((l) => (
+            {visible.map((l) => (
               <div key={l.id} className="bg-white border border-ink/10 rounded-md overflow-hidden kpi-shadow hover:-translate-y-0.5 transition-transform">
                 <div className="relative h-40">
                   <img src={l.image} alt={l.title} className="w-full h-full object-cover" />
                   <span className={`absolute top-3 left-3 text-[11px] font-medium px-2.5 py-1 rounded-sm ${scoreColor(l.deal_score)}`}>Deal {l.deal_score}</span>
                   <span className="absolute top-3 right-3 text-[10px] uppercase tracking-wider px-2 py-1 rounded-sm bg-ink/70 text-cream">{l.source}</span>
+                  {l.price_drop && <span data-testid="price-drop-badge" className="absolute bottom-3 left-3 text-[11px] font-medium px-2.5 py-1 rounded-sm bg-amber-700 text-white flex items-center gap-1"><TrendingDown className="h-3 w-3" />-{l.drop_pct}%</span>}
                 </div>
                 <div className="p-4">
                   <div className="font-serif text-lg text-ink leading-snug mb-2 line-clamp-1">{l.title}</div>
@@ -100,7 +130,7 @@ export default function HouseFinderPage() {
                     <span className="flex items-center gap-1"><Euro className="h-3 w-3" />{l.price_per_sqm}/m²</span>
                   </div>
                   <div className="flex items-center justify-between">
-                    <span className="font-serif text-2xl text-green-deep">€{l.price}</span>
+                    <span className="font-serif text-2xl text-green-deep">€{l.price}{l.price_drop && <span className="text-sm text-muted-foreground line-through ml-2">€{l.prev_price}</span>}</span>
                     <a href={l.url} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-xs text-ink/60 hover:text-green-deep">View<ExternalLink className="h-3 w-3" /></a>
                   </div>
                 </div>
@@ -127,6 +157,21 @@ export default function HouseFinderPage() {
                 <div>
                   <Label className="text-xs uppercase tracking-wider text-muted-foreground">Max € price</Label>
                   <Input data-testid="digest-maxprice" type="number" value={settings.max_price} onChange={(e) => setSettings({ ...settings, max_price: e.target.value })} className="mt-1.5 rounded-sm border-ink/20" />
+                </div>
+              </div>
+              <div>
+                <Label className="text-xs uppercase tracking-wider text-muted-foreground">Include sources</Label>
+                <div className="mt-2 space-y-1.5" data-testid="digest-sources">
+                  {SOURCES.map((s) => {
+                    const on = (settings.sources || []).includes(s);
+                    return (
+                      <label key={s} className="flex items-center gap-2 text-sm cursor-pointer">
+                        <Checkbox data-testid={`source-cb-${s}`} checked={on} onCheckedChange={() => toggleDigestSource(s)} />
+                        <span className={on ? "text-ink" : "text-muted-foreground"}>{s}</span>
+                      </label>
+                    );
+                  })}
+                  <p className="text-[11px] text-muted-foreground pt-1">None selected = all sources.</p>
                 </div>
               </div>
               <Button onClick={saveSettings} disabled={savingSettings} variant="outline" data-testid="save-digest-btn" className="w-full rounded-sm border-ink/20">Save settings</Button>

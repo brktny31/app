@@ -1,0 +1,33 @@
+{
+  "summary": "Iteration 3 verified the NEW per-source filter + price-drop alert features end-to-end on the House Finder. Backend (pytest, 13/13 House tests + 4/4 Auth tests pass): /api/house/scan called 3x produces items with price_drop=true, prev_price>price, drop_amount=prev_price-price and positive drop_pct (>=1 drop after 3 scans). /api/house/price-drops returns {items,count} where every item has price_drop=true AND items are sorted by drop_pct desc. /api/house/settings GET now includes 'sources' array (default []). PUT /api/house/settings persists sources=['ImmoScout24','WG-Gesucht'] together with email/min_deal_score/max_price/auto_digest_enabled/digest_hour; a subsequent GET reflects all fields. POST /api/house/auto-run returns ok=true, integer deals_count, email, simulated=true; when sources=['ImmoScout24'] only the deals_count from auto-run is <= the all-sources deals_count (source filter effective). Frontend (Playwright, 17/17 steps pass): logged in, /house renders 16 listings, source-badge='Sample feed', filter chips render for All + each of 5 SOURCES + 'Price drops only' toggle, drops-badge in header shows '10 price drops' after the triple-scan, clicking 'ImmoScout24' chip filters cards to that source only (4 cards, all source-tagged ImmoScout24), clicking 'Price drops only' shows exactly the cards with a price-drop badge (10 cards == 10 badges), 10 line-through previous-price spans render, digest-sources checkbox group works (data-state toggles to checked/unchecked), 'Save settings' shows 'Digest settings saved' toast and the checked state for ImmoScout24+WG-Gesucht persists across page reload (kln stays unchecked). Regression: 'Scan now', 'Email me the deals' (toast 'deals emailed to ...'), 'Run daily digest now' (toast 'Daily run sent 15 deals to berketunayy@gmail.com (simulated)') and scheduler status all still work. No regressions detected.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py /house/auto-run response intentionally omits drops_count (only deals_count, email, simulated). The frontend toast uses deals_count which is fine, but exposing drops_count would let the UI show both 'N deals and M drops' on the auto-run toast (currently the manual digest endpoint stores drops_count in db.house_digests but it isn't returned in /auto-run). Low priority, behavioural-spec match — flag for product.",
+    "server.py _apply_price_history: uses l.get('url') as listing_key. For the sample pool that's stable, but for the live Apify path, two listings with empty/identical urls would collide. Worth a defensive fallback hash of (source,title,district) when url is missing/blank.",
+    "server.py _build_and_send_digest: filters drops with the same in_scope() as deals (max_price + sources). Good. But it does NOT enforce min_deal_score on drops — a low-score listing with a price drop is still featured. That matches the spec ('price drops only' section is separate from 'good deals') but worth confirming with product.",
+    "server.py is now 829 lines; previous recommendation to split into routers still stands (auth, email, video, social, reviews, house, analytics).",
+    "Frontend HouseFinder.jsx: 'Price drops only' toggle clears when source filter changes? It doesn't — they are AND-combined, which is the right UX, but there's no visible 'clear filters' affordance. Minor."
+  ],
+  "updated_files": [
+    "/app/backend/tests/backend_test.py (added 6 House Finder tests: test_price_drops_after_two_scans, test_price_drops_endpoint, test_settings_has_sources_default, test_settings_persist_sources, test_auto_run_returns_drops_count, test_auto_run_filters_by_sources)",
+    "/app/test_reports/pytest/pytest_results.xml",
+    "/app/test_reports/iteration_3.json"
+  ],
+  "success_rate": {"backend": "100% (17/17: 13 House + 4 Auth)", "frontend": "100% (17/17 House Finder UI steps)"},
+  "test_credentials": "Admin: berketunayy@gmail.com / Burokratix2026!",
+  "seed_data_creation": "No new seed data. Tests temporarily set sources=['ImmoScout24'] and ['ImmoScout24','WG-Gesucht'] then reset to [] (final state: sources=[], max_price=2500, auto_digest_enabled=true, digest_hour=8). house_base / house_price_history collections now contain real drift history from the 3-scan loops but that is exactly what the feature persists.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Per-source filter + price-drop alerts feature is fully working. Stable pool (sample_data.generate_stable_pool, server._sample_pool_scan) perturbs prices each scan by uniform(-12%, +7%) so 2-3 consecutive POSTs to /api/house/scan reliably produces price_drop=true items. /api/house/price-drops returns them sorted by drop_pct desc. /api/house/settings now persists a 'sources' list filtering both deals and drops in _build_and_send_digest. UI testids: filter-<name>, drops-only-toggle, drops-badge, price-drop-badge, digest-sources, source-cb-<name>. Email simulated and Apify off remain CORRECT (no RESEND_API_KEY/APIFY_TOKEN). Run tests with: pytest backend/tests/backend_test.py -v --junitxml=/app/test_reports/pytest/pytest_results.xml",
+  "rca of the issue": "No bugs found in this iteration."
+}

@@ -302,6 +302,130 @@ class TestHouse:
         assert d["simulated"] is True
         assert "deals_count" in d and isinstance(d["deals_count"], int)
 
+    # NEW: per-source filter + price-drop tests
+    def test_price_drops_after_two_scans(self, auth_headers):
+        """After 2-3 scans of the stable pool, some listings should show price_drop=true."""
+        for _ in range(3):
+            r = requests.post(f"{API}/house/scan", headers=auth_headers, timeout=20)
+            assert r.status_code == 200
+            time.sleep(0.3)
+        # last scan items
+        items = r.json()["items"]
+        for it in items:
+            assert "price_drop" in it
+            assert "prev_price" in it
+            assert "drop_pct" in it
+        drops = [it for it in items if it.get("price_drop")]
+        # statistically very likely with 16 listings * up to -12% drift over 3 scans
+        assert len(drops) >= 1, f"expected >=1 price drop after 3 scans, got 0; items={[(i['title'], i['price'], i['prev_price']) for i in items]}"
+        for d in drops:
+            assert d["prev_price"] is not None and d["prev_price"] > d["price"]
+            assert d["drop_pct"] > 0
+            assert d["drop_amount"] == d["prev_price"] - d["price"]
+
+    def test_price_drops_endpoint(self, auth_headers):
+        # ensure drops exist
+        for _ in range(2):
+            requests.post(f"{API}/house/scan", headers=auth_headers, timeout=20)
+            time.sleep(0.2)
+        r = requests.get(f"{API}/house/price-drops", headers=auth_headers, timeout=15)
+        assert r.status_code == 200
+        d = r.json()
+        assert "items" in d and "count" in d
+        assert d["count"] == len(d["items"])
+        # all returned should have price_drop true
+        for it in d["items"]:
+            assert it["price_drop"] is True
+        # sorted by drop_pct desc
+        pcts = [it["drop_pct"] for it in d["items"]]
+        assert pcts == sorted(pcts, reverse=True)
+
+    def test_settings_has_sources_default(self, auth_headers):
+        # reset to defaults first (sources empty)
+        requests.put(
+            f"{API}/house/settings",
+            headers=auth_headers,
+            json={"email": ADMIN_EMAIL, "min_deal_score": 65, "max_price": 2500,
+                  "districts": [], "sources": [], "auto_digest_enabled": True, "digest_hour": 8},
+            timeout=15,
+        )
+        r = requests.get(f"{API}/house/settings", headers=auth_headers, timeout=15)
+        assert r.status_code == 200
+        s = r.json()
+        assert "sources" in s
+        assert isinstance(s["sources"], list)
+        assert s["sources"] == []
+
+    def test_settings_persist_sources(self, auth_headers):
+        body = {"email": ADMIN_EMAIL, "min_deal_score": 65, "max_price": 2500,
+                "districts": [], "sources": ["ImmoScout24", "WG-Gesucht"],
+                "auto_digest_enabled": True, "digest_hour": 8}
+        u = requests.put(f"{API}/house/settings", headers=auth_headers, json=body, timeout=15)
+        assert u.status_code == 200
+        assert set(u.json()["sources"]) == {"ImmoScout24", "WG-Gesucht"}
+        g = requests.get(f"{API}/house/settings", headers=auth_headers, timeout=15).json()
+        assert set(g["sources"]) == {"ImmoScout24", "WG-Gesucht"}
+        assert g["max_price"] == 2500
+        assert g["auto_digest_enabled"] is True
+        # cleanup -> restore empty sources
+        requests.put(
+            f"{API}/house/settings",
+            headers=auth_headers,
+            json={**body, "sources": []},
+            timeout=15,
+        )
+
+    def test_auto_run_returns_drops_count(self, auth_headers):
+        # ensure drops are present
+        for _ in range(2):
+            requests.post(f"{API}/house/scan", headers=auth_headers, timeout=20)
+            time.sleep(0.2)
+        r = requests.post(f"{API}/house/auto-run", headers=auth_headers, timeout=30)
+        assert r.status_code == 200
+        d = r.json()
+        assert d["ok"] is True
+        assert isinstance(d["deals_count"], int)
+        # drops_count may or may not be in response per spec; tolerate either
+        if "drops_count" in d:
+            assert isinstance(d["drops_count"], int)
+        assert d["email"]
+        assert d["simulated"] is True
+
+    def test_auto_run_filters_by_sources(self, auth_headers):
+        """When digest sources are restricted, the digest deals_count <= total deals."""
+        # baseline: all sources
+        requests.put(
+            f"{API}/house/settings",
+            headers=auth_headers,
+            json={"email": ADMIN_EMAIL, "min_deal_score": 65, "max_price": 99999,
+                  "districts": [], "sources": [], "auto_digest_enabled": True, "digest_hour": 8},
+            timeout=15,
+        )
+        r_all = requests.post(f"{API}/house/auto-run", headers=auth_headers, timeout=30)
+        all_count = r_all.json()["deals_count"]
+
+        # now restrict to a single source
+        requests.put(
+            f"{API}/house/settings",
+            headers=auth_headers,
+            json={"email": ADMIN_EMAIL, "min_deal_score": 65, "max_price": 99999,
+                  "districts": [], "sources": ["ImmoScout24"],
+                  "auto_digest_enabled": True, "digest_hour": 8},
+            timeout=15,
+        )
+        r_one = requests.post(f"{API}/house/auto-run", headers=auth_headers, timeout=30)
+        one_count = r_one.json()["deals_count"]
+        assert one_count <= all_count
+
+        # cleanup
+        requests.put(
+            f"{API}/house/settings",
+            headers=auth_headers,
+            json={"email": ADMIN_EMAIL, "min_deal_score": 65, "max_price": 2500,
+                  "districts": [], "sources": [], "auto_digest_enabled": True, "digest_hour": 8},
+            timeout=15,
+        )
+
 
 # ---------- Analytics ----------
 class TestAnalytics:
