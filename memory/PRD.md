@@ -20,7 +20,9 @@ Berke — solo founder marketing an immigrant-focused app; needs to run waitlist
 - Social Scheduler: 7-day calendar (IG/LinkedIn/TikTok) with copy (+TR), hashtags, best time, copy-to-clipboard.
 - App Store Reviews: CSV upload → personalized AI review-request emails → send + status.
 - Analytics Dashboard: KPIs + waitlist signups-over-time area chart; email-provider live/simulated badge.
-- House Finder: Berlin listing cards with deal scores (sample feed across ImmoScout/WG-Gesucht/Kleinanzeigen/Howoge/Facebook), scan, digest settings, "email me the deals" digest.
+- House Finder: Berlin listing cards with deal scores, scan, digest settings, "email me the deals" digest.
+- House Finder LIVE source (2026-06-21): pluggable source manager (house_sources.py). Real/legal source = Apify managed scraper Actors (ImmoScout24/WG-Gesucht) via run-sync-get-dataset-items REST + APIFY_TOKEN; labelled sample fallback when no token. UI shows source badge (Live·Apify / Sample feed).
+- Daily auto-digest (2026-06-21): APScheduler hourly job sends the housing digest at a chosen Berlin hour and processes due drip emails. Endpoints /house/auto-run, /house/auto-status; UI toggle + hour + "Run now". Enabled by default @08:00 Europe/Berlin.
 
 ## Known Mocks / Limitations
 - EMAIL SENDING IS SIMULATED (no Resend key) — recorded as sent; add RESEND_API_KEY to backend/.env to go live.
