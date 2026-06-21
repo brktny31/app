@@ -1,0 +1,117 @@
+{
+  "theme": "light",
+  "archetype": "Organic & Earthy / Swiss Editorial Hybrid",
+  "brand_identity": {
+    "name": "Bürokratix",
+    "tagline": "German bureaucracy, made quiet.",
+    "emotional_tone": "Calm, authoritative, grounded, luxurious, quiet."
+  },
+  "colors": {
+    "background": {
+      "primary": "#F5EEE6",
+      "secondary": "#EAE3D9",
+      "card": "#FFFFFF",
+      "overlay": "rgba(15, 15, 15, 0.4)"
+    },
+    "text": {
+      "primary": "#0F0F0F",
+      "secondary": "#4A4D49",
+      "inverse": "#F5EEE6",
+      "accent": "#0F3823"
+    },
+    "brand": {
+      "primary": "#0F3823",
+      "accent": "#1A5235",
+      "ink": "#0F0F0F",
+      "cream": "#F5EEE6"
+    },
+    "status": {
+      "success": "#2D6649",
+      "warning": "#B8860B",
+      "error": "#8B2E2E",
+      "info": "#4A4D49"
+    }
+  },
+  "typography": {
+    "font_families": {
+      "heading": "Cormorant Garamond, Playfair Display, serif",
+      "body": "Outfit, IBM Plex Sans, sans-serif",
+      "mono": "JetBrains Mono, monospace"
+    },
+    "hierarchy": {
+      "h1": "text-4xl sm:text-5xl lg:text-6xl tracking-tight leading-none font-light",
+      "h2": "text-2xl sm:text-3xl lg:text-4xl tracking-tight leading-tight",
+      "h3": "text-xl sm:text-2xl leading-snug",
+      "h4": "text-lg sm:text-xl font-medium",
+      "body": "text-base leading-relaxed",
+      "small": "text-sm tracking-wide",
+      "overline": "text-xs uppercase tracking-[0.2em] font-medium"
+    }
+  },
+  "layout_spacing": {
+    "container": "max-w-7xl mx-auto px-4 sm:px-6 lg:px-8",
+    "section_gap": "gap-12 md:gap-24",
+    "card_padding": "p-6 md:p-8",
+    "border_radius": {
+      "sm": "rounded-sm",
+      "md": "rounded-md",
+      "lg": "rounded-lg",
+      "full": "rounded-full"
+    },
+    "shadows": {
+      "subtle": "shadow-[0_2px_8px_rgba(15,15,15,0.04)]",
+      "elevated": "shadow-[0_8px_24px_rgba(15,15,15,0.08)]",
+      "float": "shadow-[0_16px_48px_rgba(15,15,15,0.12)]"
+    }
+  },
+  "components_strategy": {
+    "cards": "Flat background, 1px subtle border (border-ink/10), soft subtle shadow on hover.",
+    "buttons": "Square or slightly rounded (rounded-sm). Primary button uses Ink (#0F0F0F) or Deep Green (#0F3823) background with Cream text. Hover state must be a lighter hue. Strict typography.",
+    "inputs": "Shadcn defaults customized with rounded-sm, border-ink/20, focus:ring-1 focus:ring-ink focus:border-ink.",
+    "tables": "Minimalist borders (border-b border-ink/10), spacious padding (py-4), sticky header with slight backdrop blur.",
+    "navigation": "Sidebar or top nav using Glassmorphism (backdrop-blur-xl bg-cream/80) with 1px bottom/right border. Extremely clean typography.",
+    "video_generator": "Use side-by-side bento layout for script generation. Split view: inputs on left, generated dark-green (#0F3823) video preview on right with white serif headline.",
+    "house_finder": "Masonry or grid layout (grid-cols-1 md:grid-cols-2 lg:grid-cols-3) with deal score highlighted as an overline or badge.",
+    "calendar": "Dense control-room grid (gap-4) for the 7-day social media schedule. High contrast text.",
+    "shadcn_components": [
+      "button",
+      "input",
+      "label",
+      "select",
+      "table",
+      "dialog",
+      "tabs",
+      "card",
+      "dropdown-menu",
+      "calendar",
+      "popover",
+      "checkbox",
+      "badge"
+    ]
+  },
+  "media_assets": {
+    "images": {
+      "house_finder_1": "https://images.unsplash.com/photo-1515829231605-2d8e4455af56?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjAzMjV8MHwxfHNlYXJjaHwxfHxiZXJsaW4lMjBhcGFydG1lbnQlMjBidWlsZGluZyUyMGFyY2hpdGVjdHVyZXxlbnwwfHx8fDE3ODIwMDI5MDJ8MA&ixlib=rb-4.1.0&q=85",
+      "house_finder_2": "https://images.unsplash.com/photo-1530397828239-f3bf2ee629df?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjAzMjV8MHwxfHNlYXJjaHwzfHxiZXJsaW4lMjBhcGFydG1lbnQlMjBidWlsZGluZyUyMGFyY2hpdGVjdHVyZXxlbnwwfHx8fDE3ODIwMDI5MDJ8MA&ixlib=rb-4.1.0&q=85",
+      "house_finder_3": "https://images.pexels.com/photos/37174430/pexels-photo-37174430.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+      "user_avatar_1": "https://images.unsplash.com/photo-1494790108377-be9c29b29330?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjY2NjV8MHwxfHNlYXJjaHwzfHxwcm9mZXNzaW9uYWwlMjBoZWFkc2hvdCUyMHBvcnRyYWl0fGVufDB8fHx8MTc4MjAwMjkwMnww&ixlib=rb-4.1.0&q=85",
+      "user_avatar_2": "https://images.unsplash.com/photo-1500648767791-00dcc994a43e?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjY2NjV8MHwxfHNlYXJjaHwxfHxwcm9mZXNzaW9uYWwlMjBoZWFkc2hvdCUyMHBvcnRyYWl0fGVufDB8fHx8MTc4MjAwMjkwMnww&ixlib=rb-4.1.0&q=85",
+      "user_avatar_3": "https://images.unsplash.com/photo-1607503873903-c5e95f80d7b9?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjY2NjV8MHwxfHNlYXJjaHw0fHxwcm9mZXNzaW9uYWwlMjBoZWFkc2hvdCUyMHBvcnRyYWl0fGVufDB8fHx8MTc4MjAwMjkwMnww&ixlib=rb-4.1.0&q=85",
+      "user_avatar_4": "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjY2NjV8MHwxfHNlYXJjaHwyfHxwcm9mZXNzaW9uYWwlMjBoZWFkc2hvdCUyMHBvcnRyYWl0fGVufDB8fHx8MTc4MjAwMjkwMnww&ixlib=rb-4.1.0&q=85"
+    },
+    "icons_library": "lucide-react"
+  },
+  "interactions": {
+    "hover": "Subtle translate-y-[-2px] and shadow elevation for cards. Buttons lighten slightly. Use framer-motion for smooth list item stagger.",
+    "testing": "All interactive elements MUST include data-testid attribute with kebab-case (e.g., data-testid='submit-campaign-btn')."
+  },
+  "specific_page_instructions": {
+    "Admin Login": "Minimalist split layout. Left side solid cream background with minimal login form. Right side deep green (#0F3823) with large serif text 'German bureaucracy, made quiet.'",
+    "Analytics Dashboard": "At-a-glance editorial status top row (KPIs). Recharts with Ink and Deep Green lines. Deep white space between widgets.",
+    "Email Automation": "Split content + metadata layout. Left column shows list of sequences. Right column shows template editor with floating toolbar.",
+    "Video Ad Generator": "Side-by-side bento layout. Input parameters left. Realistic video preview on right: dark green #0F3823 bg, white serif headline, simulated captions.",
+    "Social Media Content Scheduler": "Calendar grid showing 7 days. Clickable cards for daily content. One-click copy interaction must have toast notification via Sonner.",
+    "App Store Review Requests": "Clean drag-and-drop CSV upload zone. Followed by a data table with generated personalized emails. Filter-first table view.",
+    "House Finder": "Masonry feed of property cards. Highlight deal score. Email digest settings in a collapsible side panel."
+  }
+}
