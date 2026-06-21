@@ -679,7 +679,7 @@ async def house_auto_run(user: dict = Depends(require_user)):
     """Manually trigger a fresh scan + digest (same path the daily scheduler uses)."""
     await _scan_house(14)
     rec = await _build_and_send_digest()
-    return {"ok": True, "deals_count": rec["deals_count"], "email": rec["email"], "simulated": rec["simulated"]}
+    return {"ok": True, "deals_count": rec["deals_count"], "drops_count": rec.get("drops_count", 0), "email": rec["email"], "simulated": rec["simulated"]}
 
 
 @api.get("/house/auto-status")

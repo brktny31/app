@@ -61,7 +61,7 @@ export default function HouseFinderPage() {
   };
 
   const runNow = async () => {
-    try { const r = await api.post("/house/auto-run"); toast.success(`Daily run sent ${r.data.deals_count} deals to ${r.data.email}${r.data.simulated ? " (simulated)" : ""}`); load(); }
+    try { const r = await api.post("/house/auto-run"); toast.success(`Daily run sent ${r.data.deals_count} deals${r.data.drops_count ? ` + ${r.data.drops_count} price drops` : ""} to ${r.data.email}${r.data.simulated ? " (simulated)" : ""}`); load(); }
     catch { toast.error("Run failed"); }
   };
 
