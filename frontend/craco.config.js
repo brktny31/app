@@ -78,6 +78,17 @@ webpackConfig.devServer = (devServerConfig) => {
     };
   }
 
+  // webpack-dev-server v5 removed/renamed several CRA (wds4) options; normalize them
+  delete devServerConfig.onAfterSetupMiddleware;
+  delete devServerConfig.onBeforeSetupMiddleware;
+  if ("https" in devServerConfig) {
+    const useHttps = devServerConfig.https;
+    delete devServerConfig.https;
+    devServerConfig.server = useHttps
+      ? { type: "https", options: typeof useHttps === "object" ? useHttps : {} }
+      : "http";
+  }
+
   return devServerConfig;
 };
 

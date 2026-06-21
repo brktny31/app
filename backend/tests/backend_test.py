@@ -1,0 +1,279 @@
+"""Bürokratix backend integration tests.
+
+Covers auth, waitlist, templates, video, social, reviews, house finder
+and analytics. Uses real Claude (Emergent key) so AI tests can be slow.
+"""
+import io
+import os
+import time
+import pytest
+import requests
+
+BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "https://burokratix-marketing.preview.emergentagent.com").rstrip("/")
+ADMIN_EMAIL = "berketunayy@gmail.com"
+ADMIN_PASSWORD = "Burokratix2026!"
+
+API = f"{BASE_URL}/api"
+
+
+@pytest.fixture(scope="session")
+def token():
+    r = requests.post(f"{API}/auth/login", json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD}, timeout=20)
+    assert r.status_code == 200, f"login failed: {r.status_code} {r.text}"
+    data = r.json()
+    assert "token" in data
+    assert data["user"]["email"] == ADMIN_EMAIL
+    return data["token"]
+
+
+@pytest.fixture
+def auth_headers(token):
+    return {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+
+
+# ---------- Auth ----------
+class TestAuth:
+    def test_login_wrong_password(self):
+        r = requests.post(f"{API}/auth/login", json={"email": ADMIN_EMAIL, "password": "wrong"}, timeout=15)
+        assert r.status_code == 401
+
+    def test_login_success(self, token):
+        assert isinstance(token, str) and len(token) > 20
+
+    def test_me(self, auth_headers):
+        r = requests.get(f"{API}/auth/me", headers=auth_headers, timeout=15)
+        assert r.status_code == 200
+        data = r.json()
+        assert data["email"] == ADMIN_EMAIL
+        assert "password_hash" not in data
+
+    def test_me_unauth(self):
+        r = requests.get(f"{API}/auth/me", timeout=15)
+        assert r.status_code == 401
+
+
+# ---------- Waitlist (public) ----------
+class TestWaitlist:
+    def test_public_signup(self):
+        email = f"TEST_signup_{int(time.time())}@example.com"
+        r = requests.post(f"{API}/v1/waitlist", json={"email": email, "locale": "DE"}, timeout=20)
+        assert r.status_code == 200
+        data = r.json()
+        assert data["ok"] is True
+
+    def test_duplicate_signup(self):
+        email = f"TEST_dup_{int(time.time())}@example.com"
+        r1 = requests.post(f"{API}/v1/waitlist", json={"email": email, "locale": "EN"}, timeout=20)
+        assert r1.status_code == 200
+        r2 = requests.post(f"{API}/v1/waitlist", json={"email": email, "locale": "EN"}, timeout=20)
+        assert r2.status_code == 200
+        assert "Already" in r2.json().get("message", "") or r2.json()["ok"]
+
+    def test_waitlist_protected(self):
+        r = requests.get(f"{API}/waitlist", timeout=15)
+        assert r.status_code == 401
+
+    def test_waitlist_list(self, auth_headers):
+        r = requests.get(f"{API}/waitlist", headers=auth_headers, timeout=15)
+        assert r.status_code == 200
+        data = r.json()
+        assert "count" in data and "items" in data
+        assert data["count"] >= 1
+
+    def test_waitlist_timeseries(self, auth_headers):
+        r = requests.get(f"{API}/waitlist/timeseries", headers=auth_headers, timeout=15)
+        assert r.status_code == 200
+        data = r.json()
+        assert "series" in data and "total" in data
+        assert isinstance(data["series"], list)
+
+
+# ---------- Templates / Email ----------
+class TestTemplates:
+    def test_list_templates(self, auth_headers):
+        r = requests.get(f"{API}/templates", headers=auth_headers, timeout=15)
+        assert r.status_code == 200
+        items = r.json()["items"]
+        assert len(items) >= 3
+        keys = {t["key"] for t in items}
+        # expecting welcome, feature, launch
+        assert {"welcome", "feature", "launch"}.issubset(keys)
+
+    def test_update_template_persists(self, auth_headers):
+        r = requests.get(f"{API}/templates", headers=auth_headers, timeout=15)
+        items = r.json()["items"]
+        tpl = items[0]
+        new_subject = f"TEST_subject_{int(time.time())}"
+        up = requests.put(f"{API}/templates/{tpl['id']}", headers=auth_headers, json={"subject": new_subject}, timeout=15)
+        assert up.status_code == 200
+        assert up.json()["subject"] == new_subject
+        # reload
+        r2 = requests.get(f"{API}/templates", headers=auth_headers, timeout=15)
+        match = next(t for t in r2.json()["items"] if t["id"] == tpl["id"])
+        assert match["subject"] == new_subject
+        # restore
+        requests.put(f"{API}/templates/{tpl['id']}", headers=auth_headers, json={"subject": tpl["subject"]}, timeout=15)
+
+    def test_test_send(self, auth_headers):
+        items = requests.get(f"{API}/templates", headers=auth_headers, timeout=15).json()["items"]
+        tid = items[0]["id"]
+        r = requests.post(f"{API}/templates/{tid}/test", headers=auth_headers, timeout=20)
+        assert r.status_code == 200
+        data = r.json()
+        assert data["ok"] is True
+        assert data["simulated"] is True
+
+    def test_broadcast(self, auth_headers):
+        items = requests.get(f"{API}/templates", headers=auth_headers, timeout=15).json()["items"]
+        tid = items[0]["id"]
+        r = requests.post(f"{API}/campaigns/broadcast/{tid}", headers=auth_headers, timeout=60)
+        assert r.status_code == 200
+        data = r.json()
+        assert data["ok"] is True
+        assert data["recipients"] >= 1
+
+    def test_email_stats(self, auth_headers):
+        r = requests.get(f"{API}/email/stats", headers=auth_headers, timeout=15)
+        assert r.status_code == 200
+        data = r.json()
+        for k in ("total_sent", "total_opened", "open_rate", "click_rate", "email_provider_live"):
+            assert k in data
+        assert data["email_provider_live"] is False
+
+    def test_email_sends_table(self, auth_headers):
+        r = requests.get(f"{API}/email/sends", headers=auth_headers, timeout=15)
+        assert r.status_code == 200
+        assert "items" in r.json()
+
+    def test_tracking_pixel(self, auth_headers):
+        sends = requests.get(f"{API}/email/sends", headers=auth_headers, timeout=15).json()["items"]
+        if not sends:
+            pytest.skip("no sends recorded yet")
+        sid = sends[0]["id"]
+        r = requests.get(f"{API}/email/track/open/{sid}", timeout=10)
+        assert r.status_code == 200
+        assert r.headers.get("content-type", "").startswith("image/gif")
+
+
+# ---------- Video ----------
+class TestVideo:
+    def test_video_script_generate(self, auth_headers):
+        r = requests.post(
+            f"{API}/video/script",
+            headers=auth_headers,
+            json={"topic": "Anmeldung in Berlin", "language": "EN", "duration": 20},
+            timeout=120,
+        )
+        assert r.status_code == 200, r.text
+        data = r.json()
+        assert "script" in data
+        sc = data["script"]
+        assert "headline" in sc and isinstance(sc["headline"], str)
+        assert "scenes" in sc and isinstance(sc["scenes"], list) and len(sc["scenes"]) >= 1
+
+    def test_list_scripts(self, auth_headers):
+        r = requests.get(f"{API}/video/scripts", headers=auth_headers, timeout=15)
+        assert r.status_code == 200
+        assert "items" in r.json()
+
+
+# ---------- Social ----------
+class TestSocial:
+    def test_generate_calendar(self, auth_headers):
+        r = requests.post(
+            f"{API}/social/calendar",
+            headers=auth_headers,
+            json={"include_turkish": True},
+            timeout=120,
+        )
+        assert r.status_code == 200, r.text
+        data = r.json()
+        assert "days" in data
+        assert len(data["days"]) >= 5
+        d0 = data["days"][0]
+        for k in ("platform", "topic_type", "copy", "hashtags", "best_time"):
+            assert k in d0
+
+    def test_get_latest_calendar(self, auth_headers):
+        r = requests.get(f"{API}/social/calendar", headers=auth_headers, timeout=15)
+        assert r.status_code == 200
+        assert "days" in r.json()
+
+
+# ---------- Reviews ----------
+class TestReviews:
+    def test_csv_upload_generate_send(self, auth_headers):
+        ts = int(time.time())
+        csv_content = f"email,name\nTEST_rev_{ts}@example.com,Alice Test\n"
+        files = {"file": ("emails.csv", io.BytesIO(csv_content.encode()), "text/csv")}
+        headers = {k: v for k, v in auth_headers.items() if k.lower() != "content-type"}
+        r = requests.post(f"{API}/reviews/upload", headers=headers, files=files, timeout=20)
+        assert r.status_code == 200, r.text
+        data = r.json()
+        assert data["imported"] == 1
+        rid = data["items"][0]["id"]
+
+        # generate
+        g = requests.post(f"{API}/reviews/{rid}/generate", headers=auth_headers, timeout=120)
+        assert g.status_code == 200, g.text
+        gen = g.json()
+        assert gen["generated_email"] and "subject" in gen["generated_email"]
+
+        # send
+        s = requests.post(f"{API}/reviews/{rid}/send", headers=auth_headers, timeout=20)
+        assert s.status_code == 200
+        assert s.json()["status"] == "sent"
+
+    def test_list_reviews(self, auth_headers):
+        r = requests.get(f"{API}/reviews", headers=auth_headers, timeout=15)
+        assert r.status_code == 200
+        assert "items" in r.json()
+
+
+# ---------- House finder ----------
+class TestHouse:
+    def test_listings(self, auth_headers):
+        r = requests.get(f"{API}/house/listings", headers=auth_headers, timeout=20)
+        assert r.status_code == 200
+        data = r.json()
+        assert "items" in data and len(data["items"]) > 0
+        l = data["items"][0]
+        for k in ("title", "price", "deal_score", "district"):
+            assert k in l
+
+    def test_scan(self, auth_headers):
+        r = requests.post(f"{API}/house/scan", headers=auth_headers, timeout=20)
+        assert r.status_code == 200
+        assert len(r.json()["items"]) > 0
+
+    def test_settings_get_update(self, auth_headers):
+        r = requests.get(f"{API}/house/settings", headers=auth_headers, timeout=15)
+        assert r.status_code == 200
+        new = {"email": ADMIN_EMAIL, "min_deal_score": 70, "max_price": 1600, "districts": ["Mitte"]}
+        u = requests.put(f"{API}/house/settings", headers=auth_headers, json=new, timeout=15)
+        assert u.status_code == 200
+        assert u.json()["min_deal_score"] == 70
+        v = requests.get(f"{API}/house/settings", headers=auth_headers, timeout=15).json()
+        assert v["min_deal_score"] == 70
+        assert v["max_price"] == 1600
+
+    def test_digest(self, auth_headers):
+        r = requests.post(f"{API}/house/digest", headers=auth_headers, timeout=20)
+        assert r.status_code == 200
+        d = r.json()
+        assert d["status"] == "sent"
+        assert d["simulated"] is True
+
+
+# ---------- Analytics ----------
+class TestAnalytics:
+    def test_overview(self, auth_headers):
+        r = requests.get(f"{API}/analytics/overview", headers=auth_headers, timeout=15)
+        assert r.status_code == 200
+        d = r.json()
+        for k in ("waitlist_count", "emails_sent", "open_rate", "videos_generated",
+                  "posts_scheduled", "good_deals", "signups_series", "email_provider_live"):
+            assert k in d
+        assert d["email_provider_live"] is False
+        assert isinstance(d["signups_series"], list)
+        assert d["waitlist_count"] >= 1
