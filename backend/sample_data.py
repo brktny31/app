@@ -132,3 +132,42 @@ def generate_listings(n: int = 12):
         })
     listings.sort(key=lambda x: x["deal_score"], reverse=True)
     return listings
+
+
+def generate_stable_pool(n=16):
+    """A fixed pool of listings (stable listing_key/url) so price changes can be tracked across scans."""
+    rnd = random.Random(42)
+    pool = []
+    districts = list(DISTRICTS.keys())
+    for i in range(n):
+        district = districts[i % len(districts)]
+        avg = DISTRICTS[district]
+        rooms = rnd.choice([1, 1, 2, 2, 2, 3, 3, 4])
+        size = round(rnd.uniform(28, 95) + rooms * 8, 0)
+        ppm0 = round(avg * (1 + rnd.uniform(-0.34, 0.26)), 2)
+        price = round(ppm0 * size)
+        source = SOURCES[i % len(SOURCES)]
+        title = _TITLES[i % len(_TITLES)].format(r=rooms, d=district)
+        key = f"https://www.{source.lower().replace(' ', '').replace('-', '')}.de/expose/{2000000 + i}"
+        pool.append({
+            "listing_key": key, "source": source, "title": title, "district": district,
+            "rooms": rooms, "size": size, "price": price, "img_idx": i % len(_IMAGES),
+        })
+    return pool
+
+
+def build_listing(base):
+    """Build a full scored listing dict from a stable-pool base record."""
+    size = base["size"]
+    price = base["price"]
+    ppm = round(price / size, 2)
+    avg = DISTRICTS.get(base["district"], ppm)
+    ratio = ppm / avg if avg else 1
+    score = max(0, min(100, round((1.3 - ratio) / 0.6 * 100)))
+    return {
+        "source": base["source"], "title": base["title"], "district": base["district"],
+        "rooms": base["rooms"], "size_sqm": size, "price": price, "price_per_sqm": ppm,
+        "district_avg_ppm": avg, "deal_score": score, "is_good_deal": score >= 65,
+        "url": base["listing_key"], "image": _IMAGES[base.get("img_idx", 0)],
+        "posted_at": datetime.now(timezone.utc).isoformat(),
+    }
