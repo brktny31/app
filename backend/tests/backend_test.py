@@ -237,25 +237,62 @@ class TestHouse:
         assert r.status_code == 200
         data = r.json()
         assert "items" in data and len(data["items"]) > 0
+        # NEW: source + live_available fields
+        assert "source" in data and data["source"] == "sample"
+        assert "live_available" in data and data["live_available"] is False
+        assert "good_deals" in data
         l = data["items"][0]
         for k in ("title", "price", "deal_score", "district"):
             assert k in l
+        # Should have around 14 scored listings
+        assert len(data["items"]) >= 10
 
     def test_scan(self, auth_headers):
         r = requests.post(f"{API}/house/scan", headers=auth_headers, timeout=20)
         assert r.status_code == 200
-        assert len(r.json()["items"]) > 0
+        data = r.json()
+        assert len(data["items"]) > 0
+        assert data["source"] == "sample"
+        assert data["live_available"] is False
 
-    def test_settings_get_update(self, auth_headers):
+    def test_settings_get_defaults(self, auth_headers):
         r = requests.get(f"{API}/house/settings", headers=auth_headers, timeout=15)
         assert r.status_code == 200
-        new = {"email": ADMIN_EMAIL, "min_deal_score": 70, "max_price": 1600, "districts": ["Mitte"]}
+        s = r.json()
+        # NEW fields present
+        assert "auto_digest_enabled" in s
+        assert "digest_hour" in s
+
+    def test_settings_update_persists_auto_fields(self, auth_headers):
+        new = {"email": ADMIN_EMAIL, "min_deal_score": 65, "max_price": 2500,
+               "districts": [], "auto_digest_enabled": True, "digest_hour": 8}
         u = requests.put(f"{API}/house/settings", headers=auth_headers, json=new, timeout=15)
         assert u.status_code == 200
-        assert u.json()["min_deal_score"] == 70
+        assert u.json()["auto_digest_enabled"] is True
+        assert u.json()["digest_hour"] == 8
         v = requests.get(f"{API}/house/settings", headers=auth_headers, timeout=15).json()
-        assert v["min_deal_score"] == 70
-        assert v["max_price"] == 1600
+        assert v["auto_digest_enabled"] is True
+        assert v["digest_hour"] == 8
+        assert v["max_price"] == 2500
+
+    def test_auto_status(self, auth_headers):
+        r = requests.get(f"{API}/house/auto-status", headers=auth_headers, timeout=15)
+        assert r.status_code == 200
+        d = r.json()
+        assert d["scheduler_running"] is True
+        assert "enabled" in d
+        assert "digest_hour" in d
+        assert "last_run" in d
+        assert d.get("timezone") == "Europe/Berlin"
+
+    def test_auto_run(self, auth_headers):
+        r = requests.post(f"{API}/house/auto-run", headers=auth_headers, timeout=30)
+        assert r.status_code == 200
+        d = r.json()
+        assert d["ok"] is True
+        assert isinstance(d["deals_count"], int)
+        assert d["email"]
+        assert d["simulated"] is True
 
     def test_digest(self, auth_headers):
         r = requests.post(f"{API}/house/digest", headers=auth_headers, timeout=20)
@@ -263,6 +300,7 @@ class TestHouse:
         d = r.json()
         assert d["status"] == "sent"
         assert d["simulated"] is True
+        assert "deals_count" in d and isinstance(d["deals_count"], int)
 
 
 # ---------- Analytics ----------

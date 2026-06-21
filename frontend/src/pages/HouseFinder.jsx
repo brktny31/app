@@ -6,33 +6,46 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
-import { RefreshCw, Mail, MapPin, Maximize, Euro, ExternalLink } from "lucide-react";
+import { RefreshCw, Mail, MapPin, Maximize, Euro, ExternalLink, Zap } from "lucide-react";
+import { Switch } from "@/components/ui/switch";
 
 const scoreColor = (s) => s >= 80 ? "bg-green-deep text-cream" : s >= 65 ? "bg-green-accent text-cream" : s >= 45 ? "bg-amber-600/90 text-white" : "bg-ink/70 text-cream";
 
 export default function HouseFinderPage() {
   const [items, setItems] = useState([]);
   const [goodDeals, setGoodDeals] = useState(0);
+  const [source, setSource] = useState("sample");
+  const [liveAvailable, setLiveAvailable] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [settings, setSettings] = useState(null);
+  const [autoStatus, setAutoStatus] = useState(null);
   const [savingSettings, setSavingSettings] = useState(false);
 
   const load = async () => {
-    const [l, s] = await Promise.all([api.get("/house/listings"), api.get("/house/settings")]);
-    setItems(l.data.items); setGoodDeals(l.data.good_deals); setSettings(s.data);
+    const [l, s, a] = await Promise.all([api.get("/house/listings"), api.get("/house/settings"), api.get("/house/auto-status")]);
+    setItems(l.data.items); setGoodDeals(l.data.good_deals); setSource(l.data.source); setLiveAvailable(l.data.live_available);
+    setSettings(s.data); setAutoStatus(a.data);
   };
   useEffect(() => { load(); }, []);
 
+  const refreshAuto = () => api.get("/house/auto-status").then((r) => setAutoStatus(r.data)).catch(() => {});
+
   const scan = async () => {
     setScanning(true);
-    try { const r = await api.post("/house/scan"); setItems(r.data.items); setGoodDeals(r.data.good_deals); toast.success(`Scanned — ${r.data.good_deals} good deals found`); }
+    try { const r = await api.post("/house/scan"); setItems(r.data.items); setGoodDeals(r.data.good_deals); setSource(r.data.source); toast.success(`Scanned (${r.data.source}) — ${r.data.good_deals} good deals found`); }
     catch { toast.error("Scan failed"); }
     finally { setScanning(false); }
   };
 
   const saveSettings = async () => {
     setSavingSettings(true);
-    try { await api.put("/house/settings", { email: settings.email, min_deal_score: Number(settings.min_deal_score), max_price: Number(settings.max_price), districts: settings.districts || [] }); toast.success("Digest settings saved"); }
+    try {
+      await api.put("/house/settings", {
+        email: settings.email, min_deal_score: Number(settings.min_deal_score), max_price: Number(settings.max_price),
+        districts: settings.districts || [], auto_digest_enabled: !!settings.auto_digest_enabled, digest_hour: Number(settings.digest_hour),
+      });
+      toast.success("Digest settings saved"); refreshAuto();
+    }
     catch { toast.error("Save failed"); }
     finally { setSavingSettings(false); }
   };
@@ -40,6 +53,11 @@ export default function HouseFinderPage() {
   const sendDigest = async () => {
     try { const r = await api.post("/house/digest"); toast.success(`${r.data.deals_count} deals emailed to ${r.data.email}${r.data.simulated ? " (simulated)" : ""}`); }
     catch { toast.error("Digest failed"); }
+  };
+
+  const runNow = async () => {
+    try { const r = await api.post("/house/auto-run"); toast.success(`Daily run sent ${r.data.deals_count} deals to ${r.data.email}${r.data.simulated ? " (simulated)" : ""}`); load(); }
+    catch { toast.error("Run failed"); }
   };
 
   return (
@@ -61,7 +79,10 @@ export default function HouseFinderPage() {
           <div className="flex items-center gap-3 mb-5">
             <span className="text-sm text-muted-foreground">{items.length} listings</span>
             <Badge className="rounded-sm bg-green-deep text-cream">{goodDeals} good deals</Badge>
-            <span className="text-xs text-muted-foreground italic ml-auto">Sample feed · connect live sources anytime</span>
+            <Badge data-testid="source-badge" variant="outline" className={`rounded-sm font-normal ${source === "apify" ? "border-green-accent text-green-deep" : "border-ink/20 text-muted-foreground"}`}>
+              {source === "apify" ? "Live · Apify" : "Sample feed"}
+            </Badge>
+            <span className="text-xs text-muted-foreground italic ml-auto">{liveAvailable ? "Live ImmoScout/WG-Gesucht via Apify" : "Add APIFY_TOKEN to go live"}</span>
           </div>
           <div className="grid sm:grid-cols-2 gap-4" data-testid="listings-grid">
             {items.map((l) => (
@@ -110,7 +131,28 @@ export default function HouseFinderPage() {
               </div>
               <Button onClick={saveSettings} disabled={savingSettings} variant="outline" data-testid="save-digest-btn" className="w-full rounded-sm border-ink/20">Save settings</Button>
               <Button onClick={sendDigest} data-testid="send-digest-btn" className="w-full rounded-sm bg-ink hover:bg-green-deep text-cream"><Mail className="h-4 w-4 mr-2" />Email me the deals</Button>
-              <p className="text-xs text-muted-foreground leading-relaxed pt-1">Filters apply to the digest. Connect real ImmoScout / WG-Gesucht feeds later — the scoring & email pipeline is ready.</p>
+
+              <div className="pt-4 mt-2 border-t border-ink/10 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <div className="text-sm text-ink flex items-center gap-1.5"><Zap className="h-3.5 w-3.5 text-green-deep" />Daily auto-digest</div>
+                    <div className="text-xs text-muted-foreground">Sent automatically each morning</div>
+                  </div>
+                  <Switch data-testid="auto-toggle" checked={!!settings.auto_digest_enabled} onCheckedChange={(v) => setSettings({ ...settings, auto_digest_enabled: v })} />
+                </div>
+                <div className="flex items-center gap-3">
+                  <Label className="text-xs uppercase tracking-wider text-muted-foreground whitespace-nowrap">Send at</Label>
+                  <Input data-testid="digest-hour" type="number" min={0} max={23} value={settings.digest_hour} onChange={(e) => setSettings({ ...settings, digest_hour: e.target.value })} className="rounded-sm border-ink/20 w-20" />
+                  <span className="text-xs text-muted-foreground">:00 Berlin time</span>
+                </div>
+                <Button onClick={runNow} variant="outline" data-testid="run-now-btn" className="w-full rounded-sm border-ink/20"><RefreshCw className="h-4 w-4 mr-2" />Run daily digest now</Button>
+                {autoStatus?.last_run && (
+                  <p className="text-xs text-muted-foreground" data-testid="auto-status">Last auto-run: {new Date(autoStatus.last_run).toLocaleString()} · {autoStatus.last_deals} deals</p>
+                )}
+                <p className="text-xs text-muted-foreground" data-testid="scheduler-status">Scheduler: {autoStatus?.scheduler_running ? "running" : "stopped"}</p>
+              </div>
+
+              <p className="text-xs text-muted-foreground leading-relaxed pt-1">Real source: Apify (ImmoScout24 / WG-Gesucht). Add <span className="font-mono-b">APIFY_TOKEN</span> in backend to switch from sample to live.</p>
             </div>
           )}
         </aside>

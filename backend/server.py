@@ -22,6 +22,14 @@ import auth as authmod
 import llm
 import emailer
 import sample_data as sd
+import house_sources as hs
+from zoneinfo import ZoneInfo
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from apscheduler.triggers.cron import CronTrigger
+
+BERLIN_TZ = ZoneInfo("Europe/Berlin")
+scheduler = AsyncIOScheduler(timezone=BERLIN_TZ)
+LAST_BASE_URL = None
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger("burokratix")
@@ -101,8 +109,10 @@ class SocialCalendarIn(BaseModel):
 class HouseSettings(BaseModel):
     email: EmailStr
     min_deal_score: int = 65
-    max_price: int = 1500
+    max_price: int = 2500
     districts: List[str] = []
+    auto_digest_enabled: bool = False
+    digest_hour: int = 8
 
 
 # ---------- auth ----------
@@ -485,37 +495,51 @@ async def reviews_list(user: dict = Depends(require_user)):
 
 
 # ---------- house finder ----------
-@api.get("/house/listings")
-async def house_listings(user: dict = Depends(require_user)):
-    items = await db.house_listings.find({}, {"_id": 0}).sort("deal_score", -1).to_list(200)
-    if not items:
-        items = await _scan_house(12)
-    return {"items": items, "good_deals": len([i for i in items if i["is_good_deal"]])}
-
-
-async def _scan_house(n=12):
-    listings = sd.generate_listings(n)
+async def _scan_house(n=14):
+    listings, source = await hs.get_listings(n)
     for l in listings:
         l["id"] = nid()
         l["scanned_at"] = now_iso()
+        l["data_source"] = source
     await db.house_listings.delete_many({})
-    await db.house_listings.insert_many([{**l} for l in listings])
-    return [{k: v for k, v in l.items() if k != "_id"} for l in listings]
+    if listings:
+        await db.house_listings.insert_many([{**l} for l in listings])
+    await db.app_meta.update_one({"k": "house"}, {"$set": {"k": "house", "last_source": source, "last_scan": now_iso()}}, upsert=True)
+    clean = [{k: v for k, v in l.items() if k != "_id"} for l in listings]
+    return clean, source
+
+
+async def _house_source_label():
+    meta = await db.app_meta.find_one({"k": "house"}, {"_id": 0})
+    if meta and meta.get("last_source"):
+        return meta["last_source"]
+    return "apify" if hs.live_source_enabled() else "sample"
+
+
+@api.get("/house/listings")
+async def house_listings(user: dict = Depends(require_user)):
+    items = await db.house_listings.find({}, {"_id": 0}).sort("deal_score", -1).to_list(200)
+    source = await _house_source_label()
+    if not items:
+        items, source = await _scan_house(14)
+    return {"items": items, "good_deals": len([i for i in items if i["is_good_deal"]]), "source": source, "live_available": hs.live_source_enabled()}
 
 
 @api.post("/house/scan")
 async def house_scan(user: dict = Depends(require_user)):
-    items = await _scan_house(14)
-    return {"items": items, "good_deals": len([i for i in items if i["is_good_deal"]])}
+    items, source = await _scan_house(14)
+    return {"items": items, "good_deals": len([i for i in items if i["is_good_deal"]]), "source": source, "live_available": hs.live_source_enabled()}
 
 
 @api.get("/house/settings")
 async def house_get_settings(user: dict = Depends(require_user)):
     s = await db.house_settings.find_one({}, {"_id": 0})
     if not s:
-        s = {"email": os.environ.get("DIGEST_EMAIL", user["email"]), "min_deal_score": 65, "max_price": 1500, "districts": []}
+        s = {"email": os.environ.get("DIGEST_EMAIL", user["email"]), "min_deal_score": 65, "max_price": 2500, "districts": [], "auto_digest_enabled": False, "digest_hour": 8}
         await db.house_settings.insert_one({**s, "id": nid()})
         s.pop("_id", None)
+    s.setdefault("auto_digest_enabled", False)
+    s.setdefault("digest_hour", 8)
     return s
 
 
@@ -527,10 +551,14 @@ async def house_set_settings(body: HouseSettings, user: dict = Depends(require_u
 
 @api.post("/house/digest")
 async def house_digest(user: dict = Depends(require_user)):
-    settings = await db.house_settings.find_one({}, {"_id": 0}) or {"email": os.environ.get("DIGEST_EMAIL", user["email"]), "min_deal_score": 65, "max_price": 1500}
+    return await _build_and_send_digest()
+
+
+async def _build_and_send_digest():
+    settings = await db.house_settings.find_one({}, {"_id": 0}) or {"email": os.environ.get("DIGEST_EMAIL"), "min_deal_score": 65, "max_price": 2500}
     items = await db.house_listings.find({}, {"_id": 0}).sort("deal_score", -1).to_list(200)
     if not items:
-        items = await _scan_house(14)
+        items, _ = await _scan_house(14)
     deals = [i for i in items if i["deal_score"] >= settings.get("min_deal_score", 65) and i["price"] <= settings.get("max_price", 999999)]
     if settings.get("districts"):
         deals = [i for i in deals if i["district"] in settings["districts"]]
@@ -551,6 +579,29 @@ async def house_digest(user: dict = Depends(require_user)):
     await db.house_digests.insert_one({**rec})
     rec.pop("_id", None)
     return rec
+
+
+@api.post("/house/auto-run")
+async def house_auto_run(user: dict = Depends(require_user)):
+    """Manually trigger a fresh scan + digest (same path the daily scheduler uses)."""
+    await _scan_house(14)
+    rec = await _build_and_send_digest()
+    return {"ok": True, "deals_count": rec["deals_count"], "email": rec["email"], "simulated": rec["simulated"]}
+
+
+@api.get("/house/auto-status")
+async def house_auto_status(user: dict = Depends(require_user)):
+    meta = await db.app_meta.find_one({"k": "auto_digest"}, {"_id": 0}) or {}
+    settings = await db.house_settings.find_one({}, {"_id": 0}) or {}
+    return {
+        "enabled": settings.get("auto_digest_enabled", False),
+        "digest_hour": settings.get("digest_hour", 8),
+        "timezone": "Europe/Berlin",
+        "last_run": meta.get("last_run"),
+        "last_date": meta.get("last_date"),
+        "last_deals": meta.get("last_deals"),
+        "scheduler_running": scheduler.running,
+    }
 
 
 @api.get("/house/digests")
@@ -601,11 +652,50 @@ app.add_middleware(
 )
 
 
+@app.middleware("http")
+async def capture_base_url(request: Request, call_next):
+    global LAST_BASE_URL
+    LAST_BASE_URL = str(request.base_url)
+    return await call_next(request)
+
+
+async def run_hourly_job():
+    """Runs at the top of every hour: process due drip + send the daily digest at the chosen Berlin hour."""
+    try:
+        if LAST_BASE_URL:
+            nowi = datetime.now(timezone.utc).isoformat()
+            due = await db.email_sends.find({"status": "scheduled", "scheduled_for": {"$lte": nowi}}, {"_id": 0, "id": 1}).to_list(2000)
+            for d in due:
+                await deliver_send(d["id"], LAST_BASE_URL)
+            if due:
+                logger.info("Scheduler processed %d due drip emails", len(due))
+
+        settings = await db.house_settings.find_one({}, {"_id": 0})
+        if not settings or not settings.get("auto_digest_enabled"):
+            return
+        bnow = datetime.now(BERLIN_TZ)
+        if bnow.hour != int(settings.get("digest_hour", 8)):
+            return
+        meta = await db.app_meta.find_one({"k": "auto_digest"}, {"_id": 0}) or {}
+        today = bnow.date().isoformat()
+        if meta.get("last_date") == today:
+            return
+        await _scan_house(14)
+        rec = await _build_and_send_digest()
+        await db.app_meta.update_one(
+            {"k": "auto_digest"},
+            {"$set": {"k": "auto_digest", "last_date": today, "last_deals": rec["deals_count"], "last_run": now_iso()}},
+            upsert=True,
+        )
+        logger.info("Auto-digest sent to %s — %d deals", rec["email"], rec["deals_count"])
+    except Exception as e:
+        logger.error("Hourly job failed: %s", e)
+
+
 async def seed_demo_waitlist():
     if await db.waitlist.count_documents({}) > 0:
         return
     import random
-    base = str  # noqa
     locales = ["EN", "TR", "AR", "UK", "RU", "DE"]
     now = datetime.now(timezone.utc)
     docs = []
@@ -631,9 +721,15 @@ async def startup():
         await db.waitlist.create_index("email", unique=True)
     except Exception:
         pass
-    logger.info("Bürokratix backend ready. Email provider live: %s", emailer.email_enabled())
+    if not scheduler.running:
+        scheduler.add_job(run_hourly_job, CronTrigger(minute=0), id="hourly", replace_existing=True)
+        scheduler.start()
+    logger.info("Bürokratix backend ready. Email live: %s · House live source: %s",
+                emailer.email_enabled(), hs.live_source_enabled())
 
 
 @app.on_event("shutdown")
 async def shutdown():
+    if scheduler.running:
+        scheduler.shutdown(wait=False)
     client.close()
